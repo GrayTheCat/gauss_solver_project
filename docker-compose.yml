@@ -1,0 +1,93 @@
+services:
+  # 1. База даних
+  db:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_DB=postgres
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data/
+    ports:
+      - "5432:5432"
+
+  # 2. Redis
+  redis:
+    image: redis:7-alpine
+
+  # 3. Backend
+  backend:
+    build: ./backend
+    command: sh -c "python manage.py collectstatic --noinput && python manage.py makemigrations api && python manage.py migrate && python manage.py migrate django_celery_results && daphne -b 0.0.0.0 -p 8000 config.asgi:application"
+    volumes:
+      - ./backend:/app
+    environment:
+      - DB_HOST=db
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - ALLOWED_HOSTS=*
+      - CORS_ALLOW_ALL_ORIGINS=True
+    depends_on:
+      - db
+      - redis
+
+  # 4. Worker 1
+  worker1:
+    build: ./backend
+    command: celery -A config worker --loglevel=info --concurrency=1 -n worker1@%h
+    volumes:
+      - ./backend:/app
+    environment:
+      - DB_HOST=db
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+    depends_on:
+      - backend
+      - redis
+
+  # 5. Worker 2
+  worker2:
+    build: ./backend
+    command: celery -A config worker --loglevel=info --concurrency=1 -n worker2@%h
+    volumes:
+      - ./backend:/app
+    environment:
+      - DB_HOST=db
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+    depends_on:
+      - backend
+      - redis
+
+  # 6. FRONTEND
+  frontend:
+    build: ./frontend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - WDS_SOCKET_PORT=0
+    stdin_open: true
+    tty: true
+    ports:
+      - "3000:3000"
+
+  # 7. NGINX
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:
